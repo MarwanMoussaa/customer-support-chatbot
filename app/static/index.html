@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer Support Chatbot — RAG Pipeline</title>
+<style>
+  /* ---------- tokens ---------- */
+  :root {
+    --bg: #f6f7f9;
+    --panel: #ffffff;
+    --panel-2: #fbfbfc;
+    --border: #e3e6ea;
+    --text: #1b1f24;
+    --muted: #6a737d;
+    --accent: #2f6feb;
+    --accent-soft: #e8f0fe;
+    --bot-bg: #ffffff;
+    --user-bg: #2f6feb;
+    --user-text: #ffffff;
+    --neg: #d1383d;
+    --neg-soft: #fdecec;
+    --pos: #1a7f4b;
+    --pos-soft: #e7f6ee;
+    --neu: #8a6d3b;
+    --neu-soft: #fdf6e3;
+    --urgent: #b3261e;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #16181d;
+      --panel: #1e2127;
+      --panel-2: #23262d;
+      --border: #32363f;
+      --text: #e6e8eb;
+      --muted: #969ba4;
+      --accent: #6c9bff;
+      --accent-soft: #202a3d;
+      --bot-bg: #23262d;
+      --user-bg: #3a6fd8;
+      --neg: #ff8085;
+      --neg-soft: #3a2224;
+      --pos: #63d19a;
+      --pos-soft: #1d3128;
+      --neu: #e0c078;
+      --neu-soft: #322a1c;
+      --urgent: #ff6b64;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font: 14px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+
+  /* ---------- layout ---------- */
+  header {
+    padding: 14px 20px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: baseline;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  header h1 { margin: 0; font-size: 16px; font-weight: 650; }
+  header .sub { color: var(--muted); font-size: 12.5px; }
+  header .spacer { flex: 1; }
+  #health { font-size: 12px; color: var(--muted); font-family: var(--mono); }
+  #health .dot {
+    display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+    background: var(--muted); margin-right: 5px; vertical-align: middle;
+  }
+  #health.ok .dot { background: var(--pos); }
+  #health.bad .dot { background: var(--neg); }
+
+  .wrap {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 400px;
+    gap: 16px;
+    padding: 16px;
+    max-width: 1500px;
+    margin: 0 auto;
+    align-items: start;
+  }
+  @media (max-width: 1000px) {
+    .wrap { grid-template-columns: minmax(0, 1fr); }
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .card > h2 {
+    margin: 0;
+    padding: 11px 15px;
+    font-size: 12px;
+    font-weight: 650;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    border-bottom: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+
+  /* ---------- chat ---------- */
+  #log {
+    height: min(62vh, 560px);
+    overflow-y: auto;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .msg { display: flex; }
+  .msg.user { justify-content: flex-end; }
+  .bubble {
+    max-width: 82%;
+    padding: 10px 14px;
+    border-radius: 12px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+  }
+  .msg.bot .bubble {
+    background: var(--bot-bg);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+  }
+  .msg.user .bubble {
+    background: var(--user-bg);
+    color: var(--user-text);
+    border-bottom-right-radius: 4px;
+  }
+  .bubble .tags { margin-top: 9px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .empty { color: var(--muted); text-align: center; margin: auto; max-width: 300px; }
+
+  .typing span {
+    display: inline-block; width: 6px; height: 6px; margin-right: 3px;
+    border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite;
+  }
+  .typing span:nth-child(2) { animation-delay: .2s; }
+  .typing span:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%,80%,100% { opacity: .25 } 40% { opacity: 1 } }
+
+  /* ---------- composer ---------- */
+  form {
+    display: flex;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid var(--border);
+    background: var(--panel-2);
+  }
+  #input {
+    flex: 1;
+    padding: 10px 12px;
+    font: inherit;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+  }
+  #input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button {
+    font: inherit;
+    padding: 10px 18px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
+    font-weight: 550;
+  }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+
+  /* ---------- examples ---------- */
+  #examples { padding: 12px 15px; display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    font-size: 12px;
+    padding: 5px 10px;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+    font-weight: 450;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ---------- badges ---------- */
+  .badge {
+    display: inline-block;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 20px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-family: var(--mono);
+  }
+  .badge.neg { background: var(--neg-soft); color: var(--neg); }
+  .badge.pos { background: var(--pos-soft); color: var(--pos); }
+  .badge.neu { background: var(--neu-soft); color: var(--neu); }
+  .badge.urgent { background: var(--neg-soft); color: var(--urgent); }
+
+  /* ---------- inspector ---------- */
+  .stage { padding: 12px 15px; border-bottom: 1px solid var(--border); }
+  .stage:last-child { border-bottom: 0; }
+  .stage .head {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 11px; text-transform: uppercase; letter-spacing: .04em;
+    color: var(--muted); font-weight: 650; margin-bottom: 7px;
+  }
+  .stage .num {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 17px; height: 17px; border-radius: 50%;
+    background: var(--accent); color: #fff; font-size: 10px; font-weight: 700;
+    font-family: var(--mono);
+  }
+  .kv { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
+  .kv .k { color: var(--muted); font-size: 12.5px; }
+  .kv .v { font-family: var(--mono); font-size: 12.5px; text-align: right; }
+
+  .bar { height: 4px; background: var(--border); border-radius: 3px; margin-top: 5px; }
+  .bar > i { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+
+  .reasons { margin: 6px 0 0; padding-left: 16px; font-size: 12px; color: var(--muted); }
+  .reasons li { margin: 2px 0; }
+
+  details.source {
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 7px 10px;
+    margin-top: 7px;
+    background: var(--panel-2);
+  }
+  details.source summary { cursor: pointer; font-size: 12.5px; }
+  details.source summary .score {
+    font-family: var(--mono); color: var(--accent); font-weight: 650; margin-right: 6px;
+  }
+  details.source .body {
+    margin-top: 7px; padding-top: 7px;
+    border-top: 1px dashed var(--border);
+    font-size: 12px; color: var(--muted); white-space: pre-wrap;
+  }
+  .note { font-size: 12px; color: var(--muted); padding: 12px 15px; }
+  code { font-family: var(--mono); font-size: 12px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>RAG-Based E-commerce Customer Support Chatbot</h1>
+  <span class="sub">language detection → sentiment → intent → Q&amp;A RAG</span>
+  <span class="spacer"></span>
+  <span id="health"><span class="dot"></span>checking…</span>
+</header>
+
+<div class="wrap">
+
+  <!-- ===================== chat ===================== -->
+  <div>
+    <div class="card">
+      <h2>Conversation</h2>
+      <div id="log">
+        <div class="empty">
+          Send a customer message to see all four pipeline stages.<br><br>
+          Try one of the examples below — including a non-English message
+          or an angry complaint.
+        </div>
+      </div>
+      <form id="composer">
+        <input id="input" autocomplete="off" placeholder="Type a customer message…" required>
+        <button id="send" type="submit">Send</button>
+      </form>
+    </div>
+
+    <div class="card" style="margin-top:16px">
+      <h2>Example messages</h2>
+      <div id="examples"></div>
+    </div>
+  </div>
+
+  <!-- ===================== inspector ===================== -->
+  <div class="card">
+    <h2>Pipeline inspector — last message</h2>
+    <div id="inspector">
+      <p class="note">No message processed yet.</p>
+    </div>
+  </div>
+
+</div>
+
+<script>
+const EXAMPLES = [
+  "Where is my order?",
+  "This is the third time I'm contacting you about my missing order. This is absolutely unacceptable!",
+  "I want to cancel order 38291",
+  "I still haven't received my refund after six weeks",
+  "How do I reset my password?",
+  "hi",
+  "thanks a lot!",
+  "¿Dónde está mi pedido? Llevo tres semanas esperando",
+  "Je voudrais annuler ma commande s'il vous plaît",
+  "Ich möchte meine Bestellung stornieren",
+  "أين طلبي؟ لم يصل بعد",
+  "What's the weather in Cairo tomorrow?",
+];
+
+const log = document.getElementById("log");
+const inspector = document.getElementById("inspector");
+const form = document.getElementById("composer");
+const input = document.getElementById("input");
+const sendBtn = document.getElementById("send");
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, c =>
+  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const toneClass = (t) => t === "negative" ? "neg" : t === "positive" ? "pos" : "neu";
+const prioClass = (p) => p === "urgent" ? "urgent" : p === "high" ? "neg"
+                       : p === "low" ? "pos" : "neu";
+const pct = (x) => (100 * (x ?? 0)).toFixed(1) + "%";
+
+// ---------- examples ----------
+const examplesBox = document.getElementById("examples");
+EXAMPLES.forEach(text => {
+  const b = document.createElement("button");
+  b.className = "chip";
+  b.type = "button";
+  b.textContent = text.length > 46 ? text.slice(0, 46) + "…" : text;
+  b.title = text;
+  b.onclick = () => { input.value = text; input.focus(); };
+  examplesBox.appendChild(b);
+});
+
+// ---------- health ----------
+async function loadHealth() {
+  const el = document.getElementById("health");
+  try {
+    const r = await fetch("/health");
+    const h = await r.json();
+    el.className = h.qdrant_connected ? "ok" : "bad";
+    el.innerHTML = '<span class="dot"></span>'
+      + `KB ${h.knowledge_base_size.toLocaleString()} · `
+      + `${h.llm_available ? esc(h.llm_model) : "LLM offline (fallback)"} · `
+      + `top-k ${h.top_k}`;
+  } catch {
+    el.className = "bad";
+    el.innerHTML = '<span class="dot"></span>API unreachable';
+  }
+}
+loadHealth();
+
+// ---------- chat rendering ----------
+function addUser(text) {
+  document.querySelector(".empty")?.remove();
+  const d = document.createElement("div");
+  d.className = "msg user";
+  d.innerHTML = `<div class="bubble">${esc(text)}</div>`;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+
+function addTyping() {
+  const d = document.createElement("div");
+  d.className = "msg bot";
+  d.id = "typing";
+  d.innerHTML = `<div class="bubble typing"><span></span><span></span><span></span></div>`;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+  return d;
+}
+
+function addBot(data) {
+  document.getElementById("typing")?.remove();
+  const d = document.createElement("div");
+  d.className = "msg bot";
+
+  const tags = [
+    `<span class="badge">${esc(data.language.code)}</span>`,
+    `<span class="badge ${toneClass(data.sentiment.tone)}">${esc(data.sentiment.tone)}</span>`,
+    `<span class="badge">${esc(data.route)}</span>`,
+  ];
+  if (data.escalate) {
+    tags.push(`<span class="badge ${prioClass(data.priority)}">escalated · ${esc(data.priority)}</span>`);
+  }
+  if (data.used_llm_fallback) {
+    tags.push(`<span class="badge neu">KB fallback</span>`);
+  }
+
+  d.innerHTML = `<div class="bubble">${esc(data.answer)}
+    <div class="tags">${tags.join("")}</div></div>`;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+
+function addError(message) {
+  document.getElementById("typing")?.remove();
+  const d = document.createElement("div");
+  d.className = "msg bot";
+  d.innerHTML = `<div class="bubble"><strong>Error:</strong> ${esc(message)}</div>`;
+  log.appendChild(d);
+  log.scrollTop = log.scrollHeight;
+}
+
+// ---------- inspector rendering ----------
+function renderInspector(d) {
+  const stage = (n, title, bodyHtml) => `
+    <div class="stage">
+      <div class="head"><span class="num">${n}</span>${title}</div>
+      ${bodyHtml}
+    </div>`;
+
+  const kv = (k, v) => `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+  const bar = (x, cls = "") =>
+    `<div class="bar"><i style="width:${(100 * (x ?? 0)).toFixed(1)}%" class="${cls}"></i></div>`;
+
+  // 1 — language
+  let s1 = kv("detected", `${esc(d.language.name)} (${esc(d.language.code)})`)
+         + kv("margin score", pct(d.language.confidence)) + bar(d.language.confidence);
+  s1 += `<div class="note" style="padding:6px 0 0">softmax over the LinearSVC decision
+         margin — a ranking score, not a calibrated probability, so absolute values run low</div>`;
+  if (d.language.english_tiebreak) {
+    s1 += `<div class="note" style="padding:6px 0 0">a non-English language won by a hair;
+           the <strong>English tie-break</strong> overrode it (English was ≥70% of the top
+           score). Misreading English would waste a translation hop and reply in the wrong
+           language.</div>`;
+  }
+  if (d.translated_query) {
+    s1 += kv("translated for retrieval", "") +
+      `<div class="note" style="padding:6px 0 0">“${esc(d.translated_query)}”</div>`;
+  }
+
+  // 2 — sentiment
+  const topScores = Object.entries(d.sentiment.scores || {})
+    .sort((a, b) => b[1] - a[1]).slice(0, 3)
+    .map(([k, v]) => kv(esc(k), pct(v))).join("");
+  let s2 = kv("emotion", `<span class="badge">${esc(d.sentiment.emotion)}</span>`)
+           + kv("tone (routing signal)",
+                `<span class="badge ${toneClass(d.sentiment.tone)}">${esc(d.sentiment.tone)}</span>`)
+           + kv("confidence", pct(d.sentiment.confidence))
+           + bar(d.sentiment.confidence);
+  if (d.sentiment.tone_damped) {
+    s2 += `<div class="note" style="padding:6px 0 0">confidence below the tone floor —
+           damped to <code>neutral</code> (the emotion dataset has no neutral class,
+           so low confidence is how a factual message shows up)</div>`;
+  }
+  s2 = s2
+           + `<div class="note" style="padding:8px 0 2px">top emotion scores</div>` + topScores;
+
+  // 3 — intent
+  const tops = (d.intent.top_intents || [])
+    .map(([n, s]) => kv(esc(n), pct(s))).join("");
+  const s3 = kv("fine intent (27-class)", `<code>${esc(d.intent.intent)}</code>`)
+           + kv("routing bucket (7-class)", `<span class="badge">${esc(d.intent.route)}</span>`)
+           + kv("confidence", pct(d.intent.confidence))
+           + bar(d.intent.confidence)
+           + `<div class="note" style="padding:8px 0 2px">top-3 intents</div>` + tops;
+
+  // 4 — routing + RAG
+  let s4 = kv("route taken", `<span class="badge">${esc(d.route)}</span>`)
+         + kv("used retrieval", d.used_retrieval ? "yes" : "no (templated reply)")
+         + kv("escalate", d.escalate
+              ? `<span class="badge ${prioClass(d.priority)}">yes</span>` : "no")
+         + kv("priority", `<span class="badge ${prioClass(d.priority)}">${esc(d.priority)}</span>`)
+         + kv("generator", `<code>${esc(d.llm_model || "—")}</code>`);
+
+  if ((d.routing_reasons || []).length) {
+    s4 += `<div class="note" style="padding:8px 0 0">why</div><ul class="reasons">`
+        + d.routing_reasons.map(r => `<li>${esc(r)}</li>`).join("") + `</ul>`;
+  }
+  if (d.llm_error) {
+    s4 += `<div class="note" style="padding:8px 0 0">LLM note: ${esc(d.llm_error)}</div>`;
+  }
+
+  // sources
+  let sources = "";
+  if ((d.sources || []).length) {
+    sources = (d.sources || []).map((s, i) => `
+      <details class="source">
+        <summary><span class="score">${s.score.toFixed(3)}</span>[${i + 1}] ${esc(s.question)}</summary>
+        <div class="body"><strong>intent:</strong> ${esc(s.intent)} ·
+          <strong>category:</strong> ${esc(s.category)}<br><br>${esc(s.answer)}</div>
+      </details>`).join("");
+  } else {
+    sources = `<p class="note" style="padding:0">No chunks retrieved for this message.</p>`;
+  }
+
+  inspector.innerHTML =
+      stage(1, "Language detection", s1)
+    + stage(2, "Sentiment / emotion", s2)
+    + stage(3, "Intent classification", s3)
+    + stage(4, "Routing &amp; escalation", s4)
+    + `<div class="stage">
+         <div class="head"><span class="num">R</span>Retrieved grounding context</div>
+         ${sources}
+       </div>`;
+}
+
+// ---------- submit ----------
+form.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const text = input.value.trim();
+  if (!text) return;
+
+  addUser(text);
+  input.value = "";
+  sendBtn.disabled = true;
+  addTyping();
+
+  try {
+    const r = await fetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text }),
+    });
+    if (!r.ok) {
+      const detail = await r.json().catch(() => ({}));
+      throw new Error(detail.detail || `HTTP ${r.status}`);
+    }
+    const data = await r.json();
+    addBot(data);
+    renderInspector(data);
+  } catch (err) {
+    addError(err.message);
+  } finally {
+    sendBtn.disabled = false;
+    input.focus();
+  }
+});
+
+input.focus();
+</script>
+</body>
+</html>

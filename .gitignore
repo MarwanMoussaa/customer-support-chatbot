@@ -1,0 +1,22 @@
+# Secrets -- never commit
+.env
+
+# Trained model artifacts (regenerate by running the notebooks)
+models/
+!models/.gitkeep
+
+# Caches
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.pytest_cache/
+data/cache/
+
+# Hugging Face / torch caches if redirected into the project
+.cache/
+
+# OS / editor
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/
